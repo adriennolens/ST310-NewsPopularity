@@ -2,7 +2,7 @@ library(ggplot2)
 
 # Setting working directory
 getwd()
-setwd(dir="/Users/peronal/Desktop/IMPORTANT DOCS/LSE/LSE_Code/ST310/OnlineNewsPopularity")
+setwd(dir="/Users/peronal/Desktop/IMPORTANT DOCS/LSE/LSE_Code/ST310/ST310-NewsPopularity")
 
 # Reading the file
 df <- read.csv("OnlineNewsPopularity.csv")
@@ -73,7 +73,35 @@ ggplot(df, aes(x = shares)) +
 df$log_shares <- log(df$shares)
 df$shares <- NULL 
 
+# ===============================================================
+# CREATING THE TRAIN/TEST SPLIT
+# ===============================================================
 
+# Set the seed for the permutation 
+# CHECK THIS WORKS WITH ELLIE AND CLEM
+set.seed(888)
+n <- nrow(df)
 
+idx_order <- sample(n)
 
+# Create the 60/20/20 train/validation/test split
+n_train       <- floor(0.6 * n)
+n_validation  <- floor(0.2 * n)
 
+idx_train <- idx_order[1:n_train]
+idx_validation   <- idx_order[(n_train + 1):(n_train + n_validation)]
+idx_test  <- idx_order[(n_train + n_validation + 1):n]
+
+train <- df[idx_train, ]
+validation   <- df[idx_validation, ]
+test  <- df[idx_test, ]
+
+# Check that the proportions match (ensures code makes sense)
+length(idx_train) / n
+length(idx_validation) / n
+length(idx_test) / n
+
+# Checks that the 3 sets have similar descriptive statistics
+summary(train$log_shares)
+summary(validation$log_shares)
+summary(test$log_shares)
