@@ -1,4 +1,7 @@
 library(ggplot2)
+library(dplyr)
+library(tidyverse)
+library(splines)
 
 # Setting working directory
 getwd()
@@ -86,22 +89,141 @@ idx_order <- sample(n)
 
 # Create the 60/20/20 train/validation/test split
 n_train       <- floor(0.6 * n)
-n_validation  <- floor(0.2 * n)
+n_tune  <- floor(0.2 * n)
 
 idx_train <- idx_order[1:n_train]
-idx_validation   <- idx_order[(n_train + 1):(n_train + n_validation)]
-idx_test  <- idx_order[(n_train + n_validation + 1):n]
+idx_tune   <- idx_order[(n_train + 1):(n_train + n_tune)]
+idx_test  <- idx_order[(n_train + n_tune + 1):n]
+
+# Ensure everyone has the same split
+stopifnot(sum(idx_test) == 158605088)
 
 train <- df[idx_train, ]
-validation   <- df[idx_validation, ]
+tune   <- df[idx_tune, ]
 test  <- df[idx_test, ]
 
 # Check that the proportions match (ensures code makes sense)
 length(idx_train) / n
-length(idx_validation) / n
+length(idx_tune) / n
 length(idx_test) / n
 
 # Checks that the 3 sets have similar descriptive statistics
 summary(train$log_shares)
-summary(validation$log_shares)
+summary(tune$log_shares)
 summary(test$log_shares)
+
+
+# ===============================================================
+# SETTING THE SCORING
+# ===============================================================
+
+# 1. Helper functions
+
+# Mean squared error: average of the squared prediction errors
+mse <- function(y, pred) mean((y - pred)^2)
+
+# Standard error: how uncertain the MSE is
+se_loss <- function(y, pred) sd((y - pred)^2) / sqrt(length(y))
+
+# Builds a row for the leaderboard
+# Includes the competitor's name, its MSE on the tuning set and the MSE's SE
+score <- function(name, pred)
+  tibble(competitor = name, tune_mse = mse(y_tune, pred), se = se_loss(y_tune, pred))
+
+# 2. Data prep
+
+# All columns left are set as features/predictors
+feat <- setdiff(colnames(df), "log_shares")
+
+# Labelling the outcome for training and tuning sets
+y_train = train$log_shares
+y_tune = tune$log_shares
+
+# Mean and std of predictors from training data only
+mu <- colMeans(train[, feat])
+s <- apply(train[, feat], 2, sd)
+
+# Rescale each column to mean 0, sd 1 so no feature dominates the distances just because of its units
+X_train <- scale(train[, feat], mu, s)
+X_tune <- scale(tune[, feat], mu, s)
+
+
+# ===============================================================
+# FITTING THE COMPETITORS
+# ===============================================================
+
+# 1. Ordinary Least Squares
+
+fit_plane <- lm(log_shares ~ ., train)
+
+# 2. K-NN (Ellie)
+
+# k-NN predictor: for each article in Xnew, find the k closest rows of Xtrain and average their outcomes
+knn_predict <- function(Xnew, Xtrain, ytrain, k) {
+  d2 <- outer(rowSums(Xnew^2), rowSums(Xtrain^2), "+") - 2 * Xnew %*% t(Xtrain)
+  apply(d2, 1, function(d) mean(ytrain[order(d)[1:k]]))
+}
+
+# Candidate values of k neighbors to try (for tuning)
+ks <- c(1, 5, 10, 20, 50, 100, 200)
+
+# Tuning k, checking MSE and finding the k with the lowest MSE
+knn_tune <- sapply(ks, function(k) mse(y_tune, knn_predict(X_tune, X_train, y_train, k)))
+k_best <- ks[which.min(knn_tune)]
+
+# Quick table of tuning MSE at each k, can see it decrease and increase
+rbind(k = ks, tune_mse = round(knn_tune, 3))
+
+lb <- bind_rows(
+  score("the mean", rep(mean(y_train), nrow(tune))),
+  score("least squares", predict(fit_plane, tune)),
+  score("k-NN", knn_predict(X_tune, X_train, y_train, k_best))
+)
+
+
+# 3. GAM (Adrien)
+
+# ns didn't function for a lot of the columns, so this outputs the columns that it doesnt output an error for
+ns_ok <- function(x, Js) {
+  for (J in Js) {
+    if (inherits(try(ns(x, J), silent = TRUE), "try-error")) {
+      return(FALSE)
+    }
+  }
+  return(TRUE)
+}
+
+# Candidate spline sizes
+Js <- c(2, 3, 4, 6)
+
+# Binary variables can be entered linearly (ns() doesnt function on binary code)
+n_unique <- sapply(train[, feat], function(x) length(unique(x)))
+can_spline <- sapply(feat, function(v) n_unique[v] > 2 && ns_ok(train[[v]], Js))
+
+spl_vars <- feat[can_spline]
+lin_vars <- feat[!can_spline]
+
+lin_vars
+
+# Fits the additive spline model at spline size J
+# Our data has so many features, listing them all seemed too inefficient, so I looped an equation string
+spline_fit <- function(J, data) {
+  equation <- c(paste0("ns(", spl_vars, ", ", J, ")"), lin_vars)
+  lm(as.formula(paste("log_shares ~", paste(equation, collapse = " + "))), data)
+}
+
+# Tuning J, , checking MSE and finding the k with the lowest MSE 
+spline_tune <- sapply(Js, function(J) mse(y_tune, predict(spline_fit(J, train), tune)))
+J_best <- Js[which.min(spline_tune)]
+
+# Quick table of tuning MSE at each J
+rbind(J = Js, tune_mse = round(spline_tune, 3))
+
+# Refit at the chosen J on the training set
+fit_spline <- spline_fit(J_best, train)
+lb <- bind_rows(lb, score("additive splines", predict(fit_spline, tune)))
+lb
+
+
+
+
