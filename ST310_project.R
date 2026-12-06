@@ -175,11 +175,11 @@ fit_plane <- lm(log_shares ~ ., train)
 # Quick table of tuning MSE at each k, can see it decrease and increase
 #rbind(k = ks, tune_mse = round(knn_tune, 3))
 
-#lb <- bind_rows(
-#  score("the mean", rep(mean(y_train), nrow(tune))),
-#  score("least squares", predict(fit_plane, tune)),
-#  score("k-NN", knn_predict(X_tune, X_train, y_train, k_best))
-#)
+lb <- bind_rows(
+  score("the mean", rep(mean(y_train), nrow(tune))),
+  score("least squares", predict(fit_plane, tune)),
+  #score("k-NN", knn_predict(X_tune, X_train, y_train, k_best))
+)
 
 # 3. GAM (Adrien)
 
