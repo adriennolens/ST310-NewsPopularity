@@ -226,7 +226,7 @@ lb <- bind_rows(lb, score("additive splines", predict(fit_spline, tune)))
 lb
 
 
-# 4. Boosted Trees
+# 4. Boosted Trees (Adrien)
 
 # Model fitting functions
 boost_fit <- function(depth, rate) {
