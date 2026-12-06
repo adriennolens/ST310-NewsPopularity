@@ -2,6 +2,7 @@ library(ggplot2)
 library(dplyr)
 library(tidyverse)
 library(splines)
+library(xgboost)
 
 # Setting working directory
 getwd()
@@ -194,7 +195,7 @@ ns_ok <- function(x, Js) {
 }
 
 # Candidate spline sizes
-Js <- c(2, 3, 4, 6)
+Js <- c(2, 3, 4, 8)
 
 # Binary variables can be entered linearly (ns() doesnt function on binary code)
 n_unique <- sapply(train[, feat], function(x) length(unique(x)))
@@ -212,7 +213,7 @@ spline_fit <- function(J, data) {
   lm(as.formula(paste("log_shares ~", paste(equation, collapse = " + "))), data)
 }
 
-# Tuning J, , checking MSE and finding the k with the lowest MSE 
+# Tuning J, checking MSE and finding the k with the lowest MSE 
 spline_tune <- sapply(Js, function(J) mse(y_tune, predict(spline_fit(J, train), tune)))
 J_best <- Js[which.min(spline_tune)]
 
@@ -225,5 +226,51 @@ lb <- bind_rows(lb, score("additive splines", predict(fit_spline, tune)))
 lb
 
 
+# 4. Boosted Trees
+
+# Model fitting functions
+boost_fit <- function(depth, rate) {
+  xgboost(x = X_train, y = train$log_shares, nrounds = 800,
+          max_depth = depth, learning_rate = rate, nthread = 1)
+}
+iters <- c(5, 10, 25, 50, 100, 200, 400, 800)
+
+# 0.01 is wasteful (expensive and no noticeabl gains) and 0.3 overfits too fast
+# These depths were chosen because the MSE stopped improving with anything deeper.
+models <- expand_grid(depth = c(1, 2, 4, 6), rate = c(0.03, 0.05, 0.1), iters = iters) |>
+  mutate(col = row_number())
+
+# One column of squared tuning errors per depth, rate, iters combination
+loss <- matrix(NA, nrow(tune), nrow(models))
+for (d in c(1, 2, 4, 6)) for (r in c(0.03, 0.05, 0.1)) {
+  fit <- boost_fit(d, r)                       # one 800-tree fit per (depth, rate)
+  for (b in iters) {                           # score its first b trees
+    j <- models |> filter(depth == d, rate == r, iters == b) |> pull(col)
+    loss[, j] <- (tune$log_shares - predict(fit, X_tune, iteration_range = c(1, b)))^2
+  }
+}
+
+models$tune_mse <- colMeans(loss)
+
+# MSE against the number of iterations, one line per learning rate.
+# Helps with tuning
+models |>
+  ggplot(aes(iters, tune_mse, color = factor(rate))) +
+  geom_line() + geom_point() +
+  geom_hline(yintercept = mse(y_tune, mean(y_train)), linetype = "dashed") +
+  scale_x_log10() + scale_color_viridis_d(end = 0.85) +
+  facet_wrap(~ depth, labeller = label_both) +
+  labs(x = "iterations (log scale)", y = "tuning MSE", color = "learning rate")
+
+# 10 combinations with the lowest tuning MSE
+models |> arrange(tune_mse) |> head(10)
+
+# Best model
+best <- models |> slice_min(tune_mse, n = 1)
+
+# Refit at the chosen tuning parameters on the training set
+fit_boost <- boost_fit(best$depth, best$rate)
+lb <- bind_rows(lb, score("boosting",
+                          predict(fit_boost, X_tune, iteration_range = c(1, best$iters))))
 
 
