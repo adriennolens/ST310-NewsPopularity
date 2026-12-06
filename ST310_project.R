@@ -156,31 +156,30 @@ X_tune <- scale(tune[, feat], mu, s)
 
 fit_plane <- lm(log_shares ~ ., train)
 
-'''
+
 # 2. K-NN
 
 # k-NN predictor: for each article in Xnew, find the k closest rows of Xtrain and average their outcomes
-knn_predict <- function(Xnew, Xtrain, ytrain, k) {
-  d2 <- outer(rowSums(Xnew^2), rowSums(Xtrain^2), "+") - 2 * Xnew %*% t(Xtrain)
-  apply(d2, 1, function(d) mean(ytrain[order(d)[1:k]]))
-}
+#knn_predict <- function(Xnew, Xtrain, ytrain, k) {
+#  d2 <- outer(rowSums(Xnew^2), rowSums(Xtrain^2), "+") - 2 * Xnew %*% t(Xtrain)
+#  apply(d2, 1, function(d) mean(ytrain[order(d)[1:k]]))
+#}
 
 # Candidate values of k neighbors to try (for tuning)
-ks <- c(1, 5, 10, 20, 50, 100, 200)
+#ks <- c(1, 5, 10, 20, 50, 100, 200)
 
 # Tuning k, checking MSE and finding the k with the lowest MSE
-knn_tune <- sapply(ks, function(k) mse(y_tune, knn_predict(X_tune, X_train, y_train, k)))
-k_best <- ks[which.min(knn_tune)]
+#knn_tune <- sapply(ks, function(k) mse(y_tune, knn_predict(X_tune, X_train, y_train, k)))
+#k_best <- ks[which.min(knn_tune)]
 
 # Quick table of tuning MSE at each k, can see it decrease and increase
-rbind(k = ks, tune_mse = round(knn_tune, 3))
+#rbind(k = ks, tune_mse = round(knn_tune, 3))
 
-lb <- bind_rows(
-  score("the mean", rep(mean(y_train), nrow(tune))),
-  score("least squares", predict(fit_plane, tune)),
-  score("k-NN", knn_predict(X_tune, X_train, y_train, k_best))
-)
-'''
+#lb <- bind_rows(
+#  score("the mean", rep(mean(y_train), nrow(tune))),
+#  score("least squares", predict(fit_plane, tune)),
+#  score("k-NN", knn_predict(X_tune, X_train, y_train, k_best))
+#)
 
 # 3. GAM (Adrien)
 
