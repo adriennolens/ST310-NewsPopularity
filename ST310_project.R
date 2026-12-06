@@ -156,7 +156,8 @@ X_tune <- scale(tune[, feat], mu, s)
 
 fit_plane <- lm(log_shares ~ ., train)
 
-# 2. K-NN (Ellie)
+'''
+# 2. K-NN
 
 # k-NN predictor: for each article in Xnew, find the k closest rows of Xtrain and average their outcomes
 knn_predict <- function(Xnew, Xtrain, ytrain, k) {
@@ -179,7 +180,7 @@ lb <- bind_rows(
   score("least squares", predict(fit_plane, tune)),
   score("k-NN", knn_predict(X_tune, X_train, y_train, k_best))
 )
-
+'''
 
 # 3. GAM (Adrien)
 
