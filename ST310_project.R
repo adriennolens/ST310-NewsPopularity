@@ -3,6 +3,8 @@ library(dplyr)
 library(tidyverse)
 library(splines)
 library(xgboost)
+library(randomForest)
+library(rpart) #for recursive partitioning 
 
 # Setting working directory
 getwd()
@@ -153,12 +155,15 @@ X_tune <- scale(tune[, feat], mu, s)
 # FITTING THE COMPETITORS
 # ===============================================================
 
+# ===============================================================
 # 1. Ordinary Least Squares
+# ===============================================================
 
 fit_plane <- lm(log_shares ~ ., train)
 
-
+# ===============================================================
 # 2. K-NN
+# ===============================================================
 
 # k-NN predictor: for each article in Xnew, find the k closest rows of Xtrain and average their outcomes
 #knn_predict <- function(Xnew, Xtrain, ytrain, k) {
@@ -182,7 +187,9 @@ lb <- bind_rows(
   #score("k-NN", knn_predict(X_tune, X_train, y_train, k_best))
 )
 
+# ===============================================================
 # 3. GAM (Adrien)
+# ===============================================================
 
 # ns didn't function for a lot of the columns, so this outputs the columns that it doesnt output an error for
 ns_ok <- function(x, Js) {
@@ -225,8 +232,9 @@ fit_spline <- spline_fit(J_best, train)
 lb <- bind_rows(lb, score("additive splines", predict(fit_spline, tune)))
 lb
 
-
+# ===============================================================
 # 4. Boosted Trees (Adrien)
+# ===============================================================
 
 # Model fitting functions
 boost_fit <- function(depth, rate) {
@@ -272,5 +280,111 @@ best <- models |> slice_min(tune_mse, n = 1)
 fit_boost <- boost_fit(best$depth, best$rate)
 lb <- bind_rows(lb, score("boosting",
                           predict(fit_boost, X_tune, iteration_range = c(1, best$iters))))
+
+
+# ===============================================================
+# 5. REGRESSION TREE (Clem)
+# ===============================================================
+
+# regression tree function for log_shares that depends on depth of tree:
+tree_fit <- function(d, data) {
+  rpart(log_shares ~ ., data, control = rpart.control(
+    maxdepth = d, # max depth of tree (knob)
+    cp = 0, # no complexity threshold
+    minbucket = 10 # min of 10 observations per leaf
+  ))
+}
+
+depths <- c(1,2,3,4,5,6,7,8) # max depth of tree candidates we will try
+
+# now we fit a tree for each of the different depths on the training set, 
+# and compare the predicted log_shares with true values on the tuning set and compute MSE for each depth
+tree_tune <- sapply(depths, function(d) mse(y_tune, predict(tree_fit(d, train), tune)))
+
+# show MSE on tuning data for each candidate depth (rounded to 3 dp because log values are small)
+rbind(depth = depths, tune_mse = round(tree_tune, 3))
+
+# choose the depth with the min tuning MSE
+d_best <- depths[which.min(tree_tune)]
+d_best # = 5
+
+# visual justification of why we chose d=5 showing min MSE of tuning is at d=5 then increases
+# plot of tuning MSE against depth
+tree_results <- tibble(depth = depths, mse = tree_tune)
+ggplot(tree_results, aes(x = depth, y = mse)) +
+  geom_line() +
+  geom_point() +
+  geom_vline(xintercept = d_best, linetype = "dashed") +
+  scale_x_continuous(breaks = depths) +
+  labs(
+    title = "Regression tree: tuning maximum depth",
+    x = "Maximum tree depth",
+    y = "Tuning MSE (log-shares)"
+  ) 
+
+# fit final regression tree with best depth on training set
+fit_tree <- tree_fit(d_best, train)
+
+# remove previous regression tree result
+lb <- lb |> filter(competitor != "regression tree")
+
+# add new regression tree results to leaderboard
+lb <- bind_rows(lb, score("regression tree", predict(fit_tree, tune)))
+lb
+
+# plot regression tree with questions and leaves (MAYBE DELETE AFTER)
+plot(fit_tree, uniform = TRUE, margin = 0.1)
+text(fit_tree, pretty = 0, cex = 0.7, digits = 5)
+
+
+# ===============================================================
+# 6. RANDOM FOREST (Clem)
+# ===============================================================
+
+#when you run the code this takes forever so i # the actual code (TO BE CHANGED)
+
+p <- length(feat) # number of predictors
+
+# function that fits the random forest 
+rf_fit <- function(mtry, nodesize) {
+  set.seed(888) # so we can reproduce it
+  randomForest(log_shares ~ ., data = train,
+               ntree = 300, # nbr of trees (fixed)
+               mtry = mtry, # nbr of predictors tried at each split (knob)
+               nodesize = nodesize) # size below which a node is not split (knob)
+}
+
+# function that returns the MSE of each combination on tuning data 
+rf_score <- function(mtry, nodesize) mse(y_tune, predict(rf_fit(mtry, nodesize), tune))
+
+# candidate values we will try for both hyperparameters
+mtrys <- c(14,18,20)
+nodesizes <- c(35,50,65)
+
+# joint tuning with all possible combos of mtry and nodesize
+#rf_grid <- expand_grid(mtry = mtrys, nodesize = nodesizes) |>
+#  mutate(tune_mse = map2_dbl(mtry, nodesize, rf_score))
+
+# show the tuning MSE of all combinations
+#rf_wide <- rf_grid |> mutate(tune_mse = round(tune_mse, 3)) |>
+#  pivot_wider(names_from = nodesize, values_from = tune_mse, names_prefix = "nodesize ")
+#rf_wide
+
+# choose the one with lowest tuning MSE (if two have the same MSE we dont take ties)
+#rf_best <- rf_grid |> slice_min(tune_mse, n = 1, with_ties = FALSE)
+#rf_best # output is mtry = 18, nodesize = 35 and tune_mse = 0.753
+rf_best <- tibble(mtry = 18, nodesize = 35)
+
+# fit the final random forest with the best hyperparameters on the training set
+fit_rf <- rf_fit(rf_best$mtry, rf_best$nodesize)
+
+# remove the old random forest result for when rerunning code
+lb <- lb |> filter(competitor != "random forest")
+
+# add results of random forest to leaderboard
+lb <- bind_rows(lb, score("random forest", predict(fit_rf, tune)))
+lb
+
+
 
 
