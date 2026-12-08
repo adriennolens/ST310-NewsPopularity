@@ -5,10 +5,11 @@ library(splines)
 library(xgboost)
 library(randomForest)
 library(rpart) #for recursive partitioning 
+library(glmnet)
 
 # Setting working directory
 getwd()
-setwd(dir="/Users/peronal/Desktop/IMPORTANT DOCS/LSE/LSE_Code/ST310/ST310-NewsPopularity")
+setwd(dir="/Users/elliecheng/Downloads/")
 
 # Reading the file
 df <- read.csv("OnlineNewsPopularity.csv")
@@ -133,6 +134,13 @@ se_loss <- function(y, pred) sd((y - pred)^2) / sqrt(length(y))
 score <- function(name, pred)
   tibble(competitor = name, tune_mse = mse(y_tune, pred), se = se_loss(y_tune, pred))
 
+# Initialise leaderboard
+lb <- data.frame(
+  competitor = character(),
+  tune_mse = numeric(),
+  se = numeric()
+)
+
 # 2. Data prep
 
 # All columns left are set as features/predictors
@@ -156,36 +164,281 @@ X_tune <- scale(tune[, feat], mu, s)
 # ===============================================================
 
 # ===============================================================
-# 1. Ordinary Least Squares
+# 1. Multiple Linear Regression with Gradient Descent
 # ===============================================================
 
-fit_plane <- lm(log_shares ~ ., train)
+# Reference: Week 4 Seminar Notebook
 
-# ===============================================================
-# 2. K-NN
-# ===============================================================
+# Method:
+# 1) Set up MLR and implement full-batch gradient descent
+# 2) Calculate curvatures to choose three safe step sizes and check 
+#    convergence over 500 iterations as a convergence diagnostic
+# 3) Chose the step size with the smallest final gradient norm,
+#    so choosing the one with fastest progress towards the training-loss minimum
+# 4) Keep that step size from 3) fixed and use early stopping to tune the 
+#    number of iterations (by choosing the step with the lowest tuning MSE)
 
-# k-NN predictor: for each article in Xnew, find the k closest rows of Xtrain and average their outcomes
-#knn_predict <- function(Xnew, Xtrain, ytrain, k) {
-#  d2 <- outer(rowSums(Xnew^2), rowSums(Xtrain^2), "+") - 2 * Xnew %*% t(Xtrain)
-#  apply(d2, 1, function(d) mean(ytrain[order(d)[1:k]]))
-#}
+# standardised training predictors, add col for intercept
+X <- cbind(1, X_train)
+y <- y_train
+n <- nrow(X) 
 
-# Candidate values of k neighbors to try (for tuning)
-#ks <- c(1, 5, 10, 20, 50, 100, 200)
+ls_loss <- function(X, y, beta) {
+  pred <- X %*% beta
+  mse(y, pred)
+}
 
-# Tuning k, checking MSE and finding the k with the lowest MSE
-#knn_tune <- sapply(ks, function(k) mse(y_tune, knn_predict(X_tune, X_train, y_train, k)))
-#k_best <- ks[which.min(knn_tune)]
+# one coeff per col in X, all 0 at first
+beta0 <- rep(0, ncol(X))
 
-# Quick table of tuning MSE at each k, can see it decrease and increase
-#rbind(k = ks, tune_mse = round(knn_tune, 3))
+# training loss with these starting coeffs
+ls_loss(X, y, beta0)
 
-lb <- bind_rows(
-  score("the mean", rep(mean(y_train), nrow(tune))),
-  score("least squares", predict(fit_plane, tune)),
-  #score("k-NN", knn_predict(X_tune, X_train, y_train, k_best))
+ls_grad <- function(X, y, beta) {-2 * t(X) %*% (y - X %*% beta) / nrow(X)}
+
+# gradient descent
+g0 <- ls_grad(X, y, beta0)
+head(g0)
+
+gradient_descent <- function(X, y, loss, grad, gamma, steps, beta0 = rep(0, ncol(X))) {
+  beta <- beta0
+  losses <- numeric(steps)
+  grad_norms <- numeric(steps)
+  g <- grad(X, y, beta)
+  for (t in 1:steps) {
+    beta <- beta - gamma * g
+    g <- grad(X, y, beta)          # the gradient at the new beta: used for the record and for the next step
+    losses[t] <- loss(X, y, beta)
+    grad_norms[t] <- sqrt(sum(g^2))
+  }
+  list(beta = as.vector(beta), losses = losses, grad_norms = grad_norms)
+}
+
+# choose a safe step --> use curvatures of the se loss
+curvatures <- eigen(2 * t(X) %*% X / n)$values
+gamma <- 1 / max(curvatures)
+gamma
+
+# original gamma is 0.08091432
+# compare with two other "safe" learning rates
+# safe would be: 0 < learning rate < 2*gamma = 0.1618286
+gammas <- c(gamma / 2, gamma, 1.5 * gamma)
+
+# compare learning rates over fixed 500 iterations 
+fits <- lapply(gammas, function(g) {
+  gradient_descent(
+    X = X,
+    y = y,
+    loss = ls_loss,
+    grad = ls_grad,
+    gamma = g,
+    steps = 500
+  )
+})
+
+names(fits) <- c("half", "original", "1.5 times")
+
+comparison <- data.frame(
+  learning_rate = gammas,
+  final_loss = sapply(fits, function(f) tail(f$losses, 1)),
+  final_gradient = sapply(fits, function(f) tail(f$grad_norms, 1))
 )
+comparison
+
+# CAN REMOVE THIS 
+# visualise comparison
+paths <- bind_rows(lapply(seq_along(gammas), function(i) {
+  f <- fits[[i]]
+  
+  data.frame(
+    gamma = factor(gammas[i]),
+    step = seq_along(f$losses),
+    loss = f$losses,
+    grad_norm = f$grad_norms
+  )
+}))
+# the 1.5-times rate reaches the smallest gradient norm, 
+# so choose this for faster convergence
+
+# training loss against iteration
+ggplot(paths, aes(step, loss, colour = gamma)) +
+  geom_line() +
+  scale_y_log10() + scale_colour_discrete(
+    name = "Learning rate",
+    labels = c("Half", "Original", "1.5 times")
+  )
+
+# gradient size against iteration
+ggplot(paths, aes(step, grad_norm, colour = gamma)) +
+  geom_line() +
+  scale_y_log10() + scale_colour_discrete(
+    name = "Learning rate",
+    labels = c("Half", "Original", "1.5 times")
+  )
+
+# Tuning: Early Stopping
+
+X_tune_gd <- cbind(1, X_tune)
+# use gamma with the smallest final gradient norm 
+gamma_es <- 1.5 * gamma
+
+# search up to 5000 iterations to let tuning MSE to reach a minimum
+# then choose the steps by the lowest tuning MSE.
+steps <- 5000
+
+# start with coeffs at zero
+beta_gd <- rep(0, ncol(X))
+
+es_path <- data.frame(step = 1:steps, training = NA_real_, tuning = NA_real_)
+
+# save coeffs so we can get the stopping step
+beta_path <- matrix(NA, nrow = steps, ncol = ncol(X))
+
+for (t in 1:steps) {
+  beta_gd <- beta_gd - gamma_es * ls_grad(X, y, beta_gd)
+  es_path$training[t] <- ls_loss(X, y, beta_gd)
+  es_path$tuning[t] <- ls_loss(X_tune_gd, y_tune, beta_gd)
+  beta_path[t, ] <- as.vector(beta_gd)
+}
+
+# plot both curves
+es_path |>
+  pivot_longer(-step, names_to = "error") |>
+  ggplot(aes(step, value, colour = error)) +
+  geom_line() +
+  scale_x_log10() +
+  scale_colour_viridis_d(end = 0.7) +
+  labs(y = "mean squared error")
+# no real difference tbf maybe can remove this plot
+
+best_step <- es_path$step[which.min(es_path$tuning)]
+best_step
+es_path[best_step, ]
+# step 1252 gives the lowest tuning MSE.
+
+beta_best <- beta_path[best_step, ]
+
+# add to leaderbod
+pred_gd_tune <- as.vector(X_tune_gd %*% beta_best)
+
+lb <- lb |> filter(competitor != "linear reg (grad desc)")
+lb <- bind_rows(lb, score("linear reg (grad desc)", pred_gd_tune))
+lb
+
+# ===============================================================
+# 2. Ridge & Lasso Regression 
+# ===============================================================
+
+# Reference: Week 5 Seminar Notebook
+
+# ----------------------------------------------------------------
+# 2A. Ridge Regression
+# ----------------------------------------------------------------
+# Method:
+# 1) Fit ridge regression across a range of lambda values
+# 2) Evaluate tuning MSE and select the lambda with the lowest MSE
+# 3) If the selected lambda is the smallest tested, extend the range
+#    towards zero and repeat the tuning comparison
+# 4) Keep the lambda with the lowest tuning MSE
+
+ridge_fit <- glmnet(X_train, y_train, alpha = 0, standardize = FALSE)
+# X-train already standardised
+
+ridge_tune <- apply(predict(ridge_fit, X_tune),2,function(pred) mse(y_tune, pred))
+lam_best_ridge <- ridge_fit$lambda[which.min(ridge_tune)]
+lam_best_ridge
+min(ridge_tune)
+
+# see where result came from from tested
+range(ridge_fit$lambda)
+which.min(ridge_tune)
+
+# lowest tuning MSE of 0.7892147 occured when lambda = 0.02055345, which was the smallest
+# penalty tested so far (the 100th model). Therefore, extend the search to smaller 
+# penalties to check whether less shrinkage (even smaller lambda) improves tuning performance
+
+# extending to smaller penalties including 0 as the endpoint
+ridge_lambdas <- sort(
+  unique(c(ridge_fit$lambda,lam_best_ridge * c(0.1, 0.01, 0.001),0)),
+  decreasing = TRUE
+)
+
+ridge_fit <- glmnet(X_train, y_train, alpha = 0, lambda = ridge_lambdas, standardize = FALSE)
+ridge_tune <- apply(predict(ridge_fit, X_tune),2,function(pred) mse(y_tune, pred))
+lam_best_ridge <- ridge_fit$lambda[which.min(ridge_tune)]
+lam_best_ridge
+min(ridge_tune)
+
+# the lowest tuning MSE occurs at lambda = 0
+# so the tuning set favours no ridge penalty among the values tested
+# this is the unpenalised endpoint of the ridge search
+
+# add to leaderboard
+pred_ridge_tune <- as.vector(predict(ridge_fit, X_tune, s = lam_best_ridge))
+
+lb <- lb |> filter(competitor != "ridge")
+lb <- bind_rows(lb, score("ridge", pred_ridge_tune))
+lb
+
+# ----------------------------------------------------------------
+# 2B. Lasso Regression
+# ----------------------------------------------------------------
+
+# Method:
+# 1) Fit lasso regression across a range of lambda values
+# 2) Evaluate tuning MSE and select the lambda with the lowest MSE
+# 3) If the selected lambda is the smallest tested, extend the range
+#    towards zero and repeat the tuning comparison
+# 4) Keep the lambda with the lowest tuning MSE
+
+lasso_fit <- glmnet(X_train, y_train, alpha = 1,standardize = FALSE)
+lasso_tune <- apply(predict(lasso_fit, X_tune),2,function(pred) mse(y_tune, pred))
+
+lam_best_lasso <- lasso_fit$lambda[which.min(lasso_tune)]
+
+lam_best_lasso
+min(lasso_tune)
+
+# see where result came from from tested
+range(lasso_fit$lambda)
+which.min(lasso_tune)
+
+# lowest tuning MSE of 0.7879524 occurred when lambda = 0.00009994323,
+# which was the smallest penalty tested so far (the 83rd model).
+# Therefore, extend the search to smaller penalties to check whether
+# less shrinkage (even smaller lambda) improves tuning performance
+
+# extending to smaller penalties including 0 as the endpoint
+lasso_lambdas <- sort(
+  unique(c(lasso_fit$lambda,lam_best_lasso * c(0.1, 0.01, 0.001),0)),
+  decreasing = TRUE
+)
+
+lasso_fit <- glmnet(X_train, y_train,alpha = 1,lambda = lasso_lambdas,standardize = FALSE)
+lasso_tune <- apply(predict(lasso_fit, X_tune),2,function(pred) mse(y_tune, pred))
+lam_best_lasso <- lasso_fit$lambda[which.min(lasso_tune)]
+
+lam_best_lasso
+min(lasso_tune)
+
+# the lowest tuning MSE occurs at lambda = 0
+# so the tuning set favours no lasso penalty among the values tested
+# this is the unpenalised endpoint of the lasso search
+
+# add to leaderboard
+pred_lasso_tune <- as.vector(predict(lasso_fit, X_tune, s = lam_best_lasso))
+
+lb <- lb |> filter(competitor != "lasso")
+lb <- bind_rows(lb, score("lasso", pred_lasso_tune))
+lb |> arrange(tune_mse)
+lb
+
+# Comments about Ridge and Lasso:
+# Both ridge and lasso selected lambda = 0, suggesting that shrinking
+# coefficients did not improve tuning MSE (among the penalties tested).
+# A possible reason is that we have around 24k training articles
+# and only 56 predictors, giving the model more evidence to distinguish
+# patterns from chance, so shrinkage may provide less benefit.
 
 # ===============================================================
 # 3. GAM (Adrien)
@@ -385,6 +638,40 @@ lb <- lb |> filter(competitor != "random forest")
 lb <- bind_rows(lb, score("random forest", predict(fit_rf, tune)))
 lb
 
+# ===============================================================
+# FINAL COMPETITION: TEST SET 
+# ===============================================================
+y_test <- test$log_shares
 
+# use the same training means and standard deviations
+X_test <- scale(test[, feat], mu, s)
+X_test_gd <- cbind(1, X_test)
 
+# test predictions from the final selected models
+test_predictions <- list(
+  "mean baseline" = rep(mean(y_train), nrow(test)),
+  "linear reg (grad desc)" = as.vector(X_test_gd %*% beta_best),
+  "ridge" = as.vector(predict(ridge_fit, X_test, s = lam_best_ridge)),
+  "lasso" = as.vector(predict(lasso_fit, X_test, s = lam_best_lasso)),
+  "additive splines" = as.vector(predict(fit_spline, newdata = test)),
+  "boosting" = as.vector(predict(fit_boost,X_test, iteration_range = c(1, best$iters))),
+  "regression tree" = as.vector(predict(fit_tree, newdata = test)),
+  "random forest" = as.vector(predict(fit_rf, newdata = test))
+)
+
+# FINAL LEADERBOARD
+test_lb <- data.frame(
+  competitor = names(test_predictions),
+  test_mse = sapply(test_predictions,function(pred) mse(y_test, pred)),
+  se = sapply(test_predictions,function(pred) se_loss(y_test, pred)),
+  row.names = NULL
+)
+
+# Lowest test MSE ranks first
+test_lb <- test_lb |> arrange(test_mse)
+
+test_lb
+
+# Winner: lowest test MSE
+test_lb |> filter(test_mse == min(test_mse))
 
