@@ -378,7 +378,6 @@ pred_ridge_tune <- as.vector(predict(ridge_fit, X_tune, s = lam_best_ridge))
 
 lb <- lb |> filter(competitor != "ridge")
 lb <- bind_rows(lb, score("ridge", pred_ridge_tune))
-lb
 
 # ----------------------------------------------------------------
 # 2B. Lasso Regression
@@ -430,7 +429,6 @@ pred_lasso_tune <- as.vector(predict(lasso_fit, X_tune, s = lam_best_lasso))
 
 lb <- lb |> filter(competitor != "lasso")
 lb <- bind_rows(lb, score("lasso", pred_lasso_tune))
-lb |> arrange(tune_mse)
 lb
 
 # Comments about Ridge and Lasso:
@@ -441,7 +439,31 @@ lb
 # patterns from chance, so shrinkage may provide less benefit.
 
 # ===============================================================
-# 3. GAM (Adrien)
+# 3. K-NN
+# ===============================================================
+
+# k-NN predictor: for each article in Xnew, find the k closest rows of Xtrain and average their outcomes
+knn_predict <- function(Xnew, Xtrain, ytrain, k) {
+  d2 <- outer(rowSums(Xnew^2), rowSums(Xtrain^2), "+") - 2 * Xnew %*% t(Xtrain)
+  apply(d2, 1, function(d) mean(ytrain[order(d)[1:k]]))
+}
+
+# Candidate values of k neighbors to try (for tuning)
+ks <- c(1, 5, 10, 20, 50, 100, 200)
+
+# Tuning k, checking MSE and finding the k with the lowest MSE
+knn_tune <- sapply(ks, function(k) mse(y_tune, knn_predict(X_tune, X_train, y_train, k)))
+k_best <- ks[which.min(knn_tune)]
+
+# Quick table of tuning MSE at each k, can see it decrease and increase
+rbind(k = ks, tune_mse = round(knn_tune, 3))
+
+# Add to leaderboard
+lb <- lb |> filter(competitor != "k-NN")
+
+lb <- bind_rows(lb,score("k-NN", knn_predict(X_tune, X_train, y_train, k_best)))
+# ===============================================================
+# 4. GAM (Adrien)
 # ===============================================================
 
 # ns didn't function for a lot of the columns, so this outputs the columns that it doesnt output an error for
@@ -486,7 +508,7 @@ lb <- bind_rows(lb, score("additive splines", predict(fit_spline, tune)))
 lb
 
 # ===============================================================
-# 4. Boosted Trees (Adrien)
+# 5. Boosted Trees (Adrien)
 # ===============================================================
 
 # Model fitting functions
@@ -536,7 +558,7 @@ lb <- bind_rows(lb, score("boosting",
 
 
 # ===============================================================
-# 5. REGRESSION TREE (Clem)
+# 6. REGRESSION TREE (Clem)
 # ===============================================================
 
 # regression tree function for log_shares that depends on depth of tree:
@@ -591,7 +613,7 @@ text(fit_tree, pretty = 0, cex = 0.7, digits = 5)
 
 
 # ===============================================================
-# 6. RANDOM FOREST (Clem)
+# 7. RANDOM FOREST (Clem)
 # ===============================================================
 
 #when you run the code this takes forever so i # the actual code (TO BE CHANGED)
@@ -652,6 +674,7 @@ test_predictions <- list(
   "mean baseline" = rep(mean(y_train), nrow(test)),
   "linear reg (grad desc)" = as.vector(X_test_gd %*% beta_best),
   "ridge" = as.vector(predict(ridge_fit, X_test, s = lam_best_ridge)),
+  "k-NN" = knn_predict(X_test, X_train, y_train, k_best),
   "lasso" = as.vector(predict(lasso_fit, X_test, s = lam_best_lasso)),
   "additive splines" = as.vector(predict(fit_spline, newdata = test)),
   "boosting" = as.vector(predict(fit_boost,X_test, iteration_range = c(1, best$iters))),
