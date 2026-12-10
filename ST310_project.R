@@ -815,8 +815,8 @@ shift_results
 # in this section, we focus on the multimedia scenario where the MSE worsened.
 # we want to investigate how the prediction accuracy of the winning model changes
 # as we change the "level" of population shift, i.e. if we change the hypothesis 
-# that there are 3 times more articles with videos. in this section we call this 
-# factor k
+# that articles with videos are 3 times more likely to be sampled. in this section 
+# we call this assumption factor k.
 
 set.seed(888)
 
