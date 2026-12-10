@@ -8,8 +8,11 @@ library(rpart) #for recursive partitioning
 library(glmnet)
 
 # Setting working directory
+#get working directory
 getwd()
-setwd(dir="/Users/elliecheng/Downloads/")
+
+#set working directory 
+setwd("C:/Users/cleme/OneDrive/Documents/LSE/YEAR 3/ST310/Group Project")
 
 # Reading the file
 df <- read.csv("OnlineNewsPopularity.csv")
@@ -698,3 +701,233 @@ test_lb
 # Winner: lowest test MSE
 test_lb |> filter(test_mse == min(test_mse))
 
+
+# ===============================================================
+# PART 2: WHAT COULD POSSIBLY GO WRONG?
+# ===============================================================
+
+# ===============================================================
+# I) model’s accuracy falls  after deployment: covariate shift
+# ===============================================================
+
+set.seed(888)
+
+# get the winning model, its predictions (because we want to keep this fixed throughout part 2),
+# its MSE and its squared loss (needed later for importance-weighted MSE)
+winner <- test_lb$competitor[1]
+winner # boosting
+pred_winner <- test_predictions[[winner]]
+mse_original <- test_lb$test_mse[1]
+mse_original # 0.7078521
+loss_test <- (y_test - pred_winner)^2
+
+# make sure the simulated populations are the same size as the test set
+n_sim <- nrow(test)
+
+# ---------------------------------------------------------------
+# SCENARIO A: SPECIALIST TECHNOLOGY NEWS OUTLET
+# ---------------------------------------------------------------
+
+# in this section, we imagine that the winning model is deployed in a journalism
+# company that focuses on technology articles and publishes 3 times more tech articles. 
+# we think this is a realistic scenario in the current environment, where tech 
+# is increasingly the central topic of news.
+
+# get the technology articles and store them in:
+is_tech <- test$data_channel_is_tech == 1
+mean(is_tech) # 18.7% of article are tech articles in original data
+
+# assign weight of 3 if article is tech, else assigns weight of 1 for non-tech
+# the factor of 3 is a hypothetical assumption for this deployment scenario
+w_tech <- ifelse(is_tech, 3, 1) 
+
+# now we sample a new population of articles with the same size as original data
+# using w_tech so that tech articles are 3 times more likely to be selected
+idx_tech <- sample(seq_len(nrow(test)), size = n_sim, # gets indices
+                   replace = TRUE, # with replacement
+                   prob = w_tech) 
+sim_tech <- test[idx_tech, ] # get rows with indices above
+
+# see what the winning model predicted for those rows
+pred_tech <- pred_winner[idx_tech]
+
+# compare proportion of tech articles before and after the population shift
+c(original = mean(is_tech), shifted = mean(sim_tech$data_channel_is_tech))
+# 18.7% vs 41.4%
+
+# compare MSE before and after deployment
+c(original = mse_original,shifted = mse(sim_tech$log_shares, pred_tech))
+# 0.708 vs 0.648
+
+# interesting!! MSE improved ... so we will try another scenario that might 
+# worsen the winning model's accuracy
+
+# ---------------------------------------------------------------
+# SCENARIO B: SHIFT TOWARDS MULTIMEDIA CONTENT
+# ---------------------------------------------------------------
+
+# in this section, we imagine that the winning model is deployed in an environment 
+# where there are 3 times more articles containing a video than those without one.
+# once again, we think this is could be representative of shifts in the journalism 
+# industry, where news are more and more communicated through videos.
+
+# get articles containing at least one video and store them in:
+has_video <- test$num_videos > 0
+mean(has_video) # 36.5% of article have a video in original data
+
+# simulate shift towards multimedia content with 3 times more articles with videos
+# assign weight of 3 if article has video, else assigns weight of 1
+w_video <- ifelse(has_video, 3, 1)
+
+# sample new population, same method as for scenario A and get predictions
+idx_video <- sample(seq_len(nrow(test)), size = n_sim,replace = TRUE, prob = w_video)
+sim_video <- test[idx_video, ]
+pred_video <- pred_winner[idx_video]
+
+# compare proportion of articles with videos before and after the population shift
+c(original = mean(has_video), shifted = mean(sim_video$num_videos > 0))
+# 36.5% vs 63.3% 
+
+# compare MSE before and after deployment
+c(original = mse_original, shifted = mse(sim_video$log_shares, pred_video))
+# 0.708 vs 0.749 so MSE has worsened
+
+
+# ---------------------------------------------------------------
+# SCENARIO C: SHIFT TOWARDS SHORTER ARTICLES
+# ---------------------------------------------------------------
+
+# Define short articles as those in the bottom quarter
+# of article lengths in the original training population
+short_cutoff <- quantile(train$n_tokens_content, 0.25)
+
+short_cutoff
+
+# Identify short articles in the test population
+# using the threshold calculated from the training data
+is_short <- test$n_tokens_content <= short_cutoff
+
+# Proportion of short articles in the original population
+mean(is_short)
+
+# Simulate a shift towards shorter articles by making
+# short articles three times as likely to be sampled
+w_short <- ifelse(is_short, 3, 1)
+
+# Sample article indices according to the new sampling weights
+idx_short <- sample(
+  seq_len(nrow(test)),
+  size = n_sim,
+  replace = TRUE,
+  prob = w_short
+)
+
+# Construct the simulated deployment population
+sim_short <- test[idx_short, ]
+
+# Retrieve predictions from the original fitted model
+pred_short <- pred_winner[idx_short]
+
+# Compare the proportion of short articles before and after
+# the population shift
+c(
+  original = mean(is_short),
+  shifted = mean(sim_short$n_tokens_content <= short_cutoff))
+# 24.8% vs 50.8%
+
+# Compare the MSE before and after deployment
+c(original = mse_original, shifted = mse(sim_short$log_shares, pred_short))
+# 0.708 vs 0.762 so MSE has worsened
+
+# ---------------------------------------------------------------
+# COMPARISON OF SIMULATED DEPLOYMENT POPULATIONS
+# ---------------------------------------------------------------
+
+# Create a table containing the MSE under each population
+shift_results <- tibble(
+  population = c("Original", "Tech", "Multimedia", "Short articles"),
+  mse = c(
+    mse_original,
+    mse(sim_tech$log_shares, pred_tech),
+    mse(sim_video$log_shares, pred_video),
+    mse(sim_short$log_shares, pred_short))
+)
+
+# Calculate the percentage change in MSE relative
+# to the original test population
+shift_results <- shift_results |>
+  mutate(pct_change = 100 * (mse - mse_original) / mse_original)
+shift_results
+
+
+
+# repeat simulation 100 times with different levels (k) of shifts of population
+# this means that in this simulation, short articles are k times as likely to be sampled
+runs <- map_dfr(
+  rep(c(0.5, 1, 1.5, 2, 3), each = 100),
+  one_run
+)
+
+# Group the simulations by severity of population shift
+# and summarise their results
+shift_severity <- runs |>
+  group_by(k) |>
+  summarise(
+    short_share = mean(short_share),
+    mean_mse = mean(mse),
+    sd_mse = sd(mse),
+    .groups = "drop"
+  )
+
+shift_severity
+
+# Plot mean MSE against the proportion of short articles
+
+ggplot(shift_severity, aes(x = short_share, y = mean_mse)) +
+  geom_line() +
+  geom_point() +
+  geom_hline(
+    yintercept = mse_original,
+    linetype = "dashed"
+  ) +
+  scale_x_continuous(labels = scales::label_percent()) +
+  labs(
+    title = "Predictive performance as population shift increases",
+    x = "Proportion of short articles",
+    y = "Mean simulated MSE (log-shares)"
+  ) 
+
+# ---------------------------------------------------------------
+# IMPORTANCE WEIGHTING UNDER COVARIATE SHIFT
+# Reference: Week 10 seminar and lecture, slides 19-20
+# ---------------------------------------------------------------
+
+# Calculate squared prediction errors on the original test set
+loss_test <- (y_test - pred_winner)^2
+
+# Use the sampling weights from the short-article scenario
+w <- w_short
+
+# Normalise the weights so that their mean equals 1
+# This converts the relative sampling weights into
+# density ratios for our empirical population
+w <- w / mean(w)
+
+# Compare the original MSE, the importance-weighted estimate,
+# and the MSE observed in the simulated deployment population
+c(
+  original = mean(loss_test),
+  reweighted = mean(w * loss_test),
+  simulated = mse(sim_short$log_shares, pred_short)
+)
+
+# Calculate the effective sample size of the weighted population
+ess <- sum(w)^2 / sum(w^2)
+
+ess
+
+# Compare the effective sample size to the original sample size
+c(
+  original_n = nrow(test),
+  effective_n = ess
+)
