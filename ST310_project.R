@@ -821,7 +821,7 @@ shift_results
 set.seed(888)
 
 # we start by defining a function depending on k that controls the degree of the
-# deployment population shift, and that sample a new population like above.
+# deployment population shift, and that samples a new population like above.
 # the function returns k, proportion of articles with videos and MSE in simulated pop.
 one_run <- function(k) {
   w <- ifelse(has_video, k, 1) # assign weight of k to articles with videos
@@ -830,7 +830,7 @@ one_run <- function(k) {
 }
 
 # repeat the simulation 100 times for each level (k) of shift
-# map_dfr combines the 500 results inot one data frame
+# map_dfr combines the 500 results into one data frame
 runs <- map_dfr(rep(c(0.5, 1, 1.5, 2, 3), each = 100),one_run)
 
 # group the simulations by level of population shift (k) and summarise the error
