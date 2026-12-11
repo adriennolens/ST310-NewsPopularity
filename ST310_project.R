@@ -909,3 +909,81 @@ ess
 # compare the ess to the original sample size
 c(original_n = nrow(test), effective_n = ess)
 # 7930.000 vs 6054.628 shows the MSE depends more on certain articles
+
+
+# ===============================================================
+# PART 2: INTERPRETATION
+# ===============================================================
+
+# Score of the winning model on the test rows
+base <- mse(y_test, predict(fit_boost, X_test, iteration_range = c(1, best$iters)))
+
+# Permutation importance
+# Shuffle each features column in the test set, predict again, and record how much 
+# the test MSE rises above the baseline
+set.seed(888)
+perm_imp <- sapply(feat, function(j) {
+  d_perm <- X_test
+  d_perm[, j] <- sample(d_perm[, j])
+  mse(y_test, predict(fit_boost, d_perm, iteration_range = c(1, best$iters))) - base
+})
+
+# Show top 10 features with largest MSE increase
+sort(perm_imp, decreasing = TRUE) |> head(10)
+
+# Partial dependence curve from week 9 seminar
+# For each value in grid, set the chosen column to t for every row of d, 
+# predict and average the predictions
+pdp_curve <- function(fit, d, input, grid) sapply(grid, function(t) {
+  d[, input] <- t
+  mean(predict(fit, d, iteration_range = c(1, best$iters)))
+})
+
+# Num_videos distribution
+# Very little articles with ≥3 videos, meaning the ICE curves afterwards have little 
+# to learn from. This makes the predictions less reliable for those values.
+quantile(train$num_videos, c(0.5, 0.9, 0.99))
+
+# Video counts to try (0 to 5)
+grid <- seq(0,5)
+
+# Convert the raw video counts in grid to the standardised scale the model was trained on
+grid_scaled <- (grid - mu["num_videos"]) / s["num_videos"]
+
+# d_pd from seminar notebook, first 500 test articles
+# Average prediction at each video count in grid
+X_pd <- X_test[1:500, ]
+pd <- tibble(t = grid, num_videos = pdp_curve(fit_boost, X_pd, "num_videos", grid_scaled))
+
+# One ICE curve per article, the first 100 articles
+X_ice <- X_pd[rep(1:100, each = length(grid)), ]
+X_ice[, "num_videos"] <- rep(grid_scaled, 100)
+ice <- tibble(unit = rep(1:100, each = length(grid)), t = rep(grid, 100),
+              pred = predict(fit_boost, X_ice, iteration_range = c(1, best$iters)))
+
+# Each unit's ICE change from 0 to 5 videos
+# Seminar notes use mutate(d_pd, x1 = 1), ice$pred <- predict(fit_all, ice)
+X_lo <- X_pd
+X_lo[, "num_videos"] <- (0 - mu["num_videos"]) / s["num_videos"]
+X_hi <- X_pd
+X_hi[, "num_videos"] <- (5 - mu["num_videos"]) / s["num_videos"]
+changed_ice <- predict(fit_boost, X_hi, iteration_range = c(1, best$iters)) -
+  predict(fit_boost, X_lo, iteration_range = c(1, best$iters))
+
+# PDP curve (average prediction against the number of videos set)
+p_pd <- ggplot(pd, aes(t, num_videos)) + geom_line(linewidth = 1.2) +
+  labs(x = "num_videos set to", y = "PDP", title = "Partial dependence")
+
+# ICE curves (one line per article, with solid PDP curve)
+p_ice <- ggplot(ice, aes(t, pred, group = unit)) + geom_line(alpha = 0.2) +
+  geom_line(data = pd, aes(t, num_videos, group = NULL), colour = "black", linewidth = 1.4) +
+  labs(x = "num_videos set to", y = "prediction",
+       title = "ICE curves for num_videos (100 of 500), and the PDP")
+p_pd
+p_ice
+
+# Average prediction at 0 and 5 videos (from PDP), and the share of the 500 articles 
+# whose prediction is higher at 5 videos than at 0.
+c(pdp_at_0 = pd$num_videos[pd$t == 0], pdp_at_5 = pd$num_videos[pd$t == 5],
+  share_ice_up = mean(changed_ice > 0))
+
