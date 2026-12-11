@@ -12,7 +12,7 @@ library(glmnet)
 getwd()
 
 #set working directory 
-setwd("C:/Users/cleme/OneDrive/Documents/LSE/YEAR 3/ST310/Group Project")
+setwd("/Users/peronal/Desktop/IMPORTANT DOCS/LSE/LSE_Code/ST310/ST310-NewsPopularity")
 
 # Reading the file
 df <- read.csv("OnlineNewsPopularity.csv")
@@ -87,8 +87,7 @@ df$shares <- NULL
 # CREATING THE TRAIN/TEST SPLIT
 # ===============================================================
 
-# Set the seed for the permutation 
-# CHECK THIS WORKS WITH ELLIE AND CLEM
+# Set the seed for the permutation
 set.seed(888)
 n <- nrow(df)
 
@@ -704,6 +703,29 @@ test_lb
 # Winner: lowest test MSE
 test_lb |> filter(test_mse == min(test_mse))
 
+
+# ===============================================================
+# WINNING MODEL: PREDICTION INTERVAL
+# ===============================================================
+
+# Predictions of the winning model (boosting) on the training, tuning, and test sets
+fit_train <- predict(fit_boost, X_train, iteration_range = c(1, best$iters))
+pred_hold <- predict(fit_boost, X_tune, iteration_range = c(1, best$iters))
+pred_fresh <- predict(fit_boost, X_test, iteration_range = c(1, best$iters))
+
+
+C_train <- quantile(abs(y_train - fit_train), 0.9)
+C_hold <- sort(abs(y_tune - pred_hold))[ceiling(0.9 * (length(y_tune) + 1))]
+
+# Tibble from week 9.
+# The output shows that for about 90% of articles, the true log-shares fall within
+# ±1.33 of the model's prediction. Since exp(1.33) = 3.78, on the non-logged shares
+# scale this means the true shares fall between the predicted shares divided by 3.78
+# and the predicted shares multiplied by 3.78.
+intervals <- tibble(C_train, C_hold,
+             covers_train = mean(abs(y_test - pred_fresh) <= C_train),
+             covers_hold = mean(abs(y_test - pred_fresh) <= C_hold))
+intervals
 
 # ===============================================================
 # PART 2: WHAT COULD POSSIBLY GO WRONG?
