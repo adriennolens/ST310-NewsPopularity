@@ -515,10 +515,10 @@ lb
 
 # Model fitting functions
 boost_fit <- function(depth, rate) {
-  xgboost(x = X_train, y = train$log_shares, nrounds = 800,
+  xgboost(x = X_train, y = train$log_shares, nrounds = 1600,
           max_depth = depth, learning_rate = rate, nthread = 1)
 }
-iters <- c(5, 10, 25, 50, 100, 200, 400, 800)
+iters <- c(50, 100, 200, 400, 800, 1600)
 
 # 0.01 is wasteful (expensive and no noticeabl gains) and 0.3 overfits too fast
 # These depths were chosen because the MSE stopped improving with anything deeper.
