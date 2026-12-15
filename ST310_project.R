@@ -639,20 +639,20 @@ mtrys <- c(14,18,20)
 nodesizes <- c(35,50,65)
 
 # joint tuning with all possible combos of mtry and nodesize
-#rf_grid <- expand_grid(mtry = mtrys, nodesize = nodesizes) |> #creates df with all possible combinations
-#  mutate(tune_mse = map2_dbl(mtry, nodesize, rf_score)) #applies rf_score to each (mtry,nodesize) pair 
+rf_grid <- expand_grid(mtry = mtrys, nodesize = nodesizes) |> #creates df with all possible combinations
+  mutate(tune_mse = map2_dbl(mtry, nodesize, rf_score)) #applies rf_score to each (mtry,nodesize) pair 
 # and stores their tuning MSE in a new column
 
 # show the tuning MSE of all combinations
-#rf_wide <- rf_grid |> mutate(tune_mse = round(tune_mse, 3)) |>
-#  pivot_wider(names_from = nodesize, # create one column per nodesize value
-#              values_from = tune_mse, # fill with the tuning MSE
-#              names_prefix = "nodesize ") 
-#rf_wide
+rf_wide <- rf_grid |> mutate(tune_mse = round(tune_mse, 3)) |>
+  pivot_wider(names_from = nodesize, # create one column per nodesize value
+              values_from = tune_mse, # fill with the tuning MSE
+              names_prefix = "nodesize ") 
+rf_wide
 
 # choose the one with lowest tuning MSE (if two have the same MSE we dont take ties)
-#rf_best <- rf_grid |> slice_min(tune_mse, n = 1, with_ties = FALSE)
-#rf_best # output is mtry = 18, nodesize = 35 and tune_mse = 0.753
+rf_best <- rf_grid |> slice_min(tune_mse, n = 1, with_ties = FALSE)
+rf_best # output is mtry = 18, nodesize = 35 and tune_mse = 0.753
 rf_best <- tibble(mtry = 18, nodesize = 35)
 
 # fit the final random forest with the best hyperparameters on the training set
