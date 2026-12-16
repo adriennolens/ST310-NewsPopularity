@@ -678,10 +678,6 @@ lb <- lb |> filter(competitor != "regression tree")
 # add new regression tree results to leaderboard
 lb <- bind_rows(lb, score("regression tree", predict(fit_tree, tune)))
 lb
-
-# plot regression tree with questions and leaves (MAYBE DELETE AFTER)
-plot(fit_tree, uniform = TRUE, margin = 0.1)
-text(fit_tree, pretty = 0, cex = 0.7, digits = 5)
 ```
 
 ### 8. Random forest
@@ -691,53 +687,54 @@ As mentioned above, a single regression tree can be an unstable estimator, so a 
 The hyperparameters of this model are the number of trees averaged *ntree,* which we have fixed at 300 to balance variance reduction and computational cost, the number of predictors tried at each split *mtry* (knob) and the size below which a node is not split *nodesize* (knob). Our model seeks to reduce variance through *ntree,* reduce correlation between trees through *mtry* without losing too much information, and balance the variance-bias trade-off through *nodesize.* A joint tuning method was used, by creating a grid with all combinations of *mtry* and *nodesize,* to account for possible dependence between the two knobs. We tested 28 hyperparameter combinations on the held-out tuning dataset, starting with a broad grid and progressively refining it around the *(mtry, nodesize)* pair with the lowest MSE. The optimal value of *mtry* (18) was the same across all searches, and the optimal value of *nodesize* decreased to 35, giving a final MSE of 0.753. The last adjustment of *nodesize* only decreased the MSE by 0.001, so the tuning was stopped here. We acknowledge this is a reasonably well tuned forest but it is not a proof of a global optimum.
 
 ```{r}
-# # when you run the code this takes forever so i # the actual code (TO BE CHANGED)
-# p <- length(feat) # number of predictors
-# 
-# # function that fits the random forest 
-# rf_fit <- function(mtry, nodesize) {
-#   set.seed(888) # so we can reproduce it
-#   randomForest(log_shares ~ ., data = train,
-#                ntree = 300, # nbr of trees (fixed)
-#                mtry = mtry, # nbr of predictors tried at each split (knob)
-#                nodesize = nodesize) # size below which a node is not split (knob)
-# }
-# 
-# # function that returns the MSE of each combination on tuning data 
-# rf_score <- function(mtry, nodesize) mse(y_tune, predict(rf_fit(mtry, nodesize), tune))
-# 
-# # candidate values we will try for both hyperparameters
-# mtrys <- c(14,18,20)
-# nodesizes <- c(35,50,65)
-# 
-# # joint tuning with all possible combos of mtry and nodesize
-# rf_grid <- expand_grid(mtry = mtrys, nodesize = nodesizes) |> #creates df with all possible combinations
-#   mutate(tune_mse = map2_dbl(mtry, nodesize, rf_score)) #applies rf_score to each (mtry,nodesize) pair 
-# # and stores their tuning MSE in a new column
-# 
-# # show the tuning MSE of all combinations
-# rf_wide <- rf_grid |> mutate(tune_mse = round(tune_mse, 3)) |>
-#   pivot_wider(names_from = nodesize, # create one column per nodesize value
-#               values_from = tune_mse, # fill with the tuning MSE
-#               names_prefix = "nodesize ") 
-# rf_wide
+
+p <- length(feat) # number of predictors
+ 
+# function that fits the random forest 
+rf_fit <- function(mtry, nodesize) {
+  set.seed(888) # so we can reproduce it
+  randomForest(log_shares ~ ., data = train,
+               ntree = 300, # nbr of trees (fixed)
+               mtry = mtry, # nbr of predictors tried at each split (knob)
+               nodesize = nodesize) # size below which a node is not split (knob)
+}
+
+# function that returns the MSE of each combination on tuning data 
+rf_score <- function(mtry, nodesize) mse(y_tune, predict(rf_fit(mtry, nodesize), tune))
+ 
+# candidate values we will try for both hyperparameters
+mtrys <- c(14,18,20)
+nodesizes <- c(35,50,65)
+  
+# joint tuning with all possible combinations of mtry and nodesize
+rf_grid <- expand_grid(mtry = mtrys, nodesize = nodesizes) |> 
+  #creates df with all possible combinations
+  mutate(tune_mse = map2_dbl(mtry, nodesize, rf_score)) 
+  # applies rf_score to each (mtry,nodesize) pair and stores their tuning MSE in a new column
+ 
+# show the tuning MSE of all combinations
+rf_wide <- rf_grid |> mutate(tune_mse = round(tune_mse, 3)) |>
+  pivot_wider(names_from = nodesize, # create one column per nodesize value
+              values_from = tune_mse, # fill with the tuning MSE
+              names_prefix = "nodesize ") 
+rf_wide
 ```
 
 ```{r}
-# # choose the one with lowest tuning MSE (if two have the same MSE we dont take ties)
-# rf_best <- rf_grid |> slice_min(tune_mse, n = 1, with_ties = FALSE)
-# rf_best # output is mtry = 18, nodesize = 35 and tune_mse = 0.753
-# rf_best <- tibble(mtry = 18, nodesize = 35)
-# 
-# # fit the final random forest with the best hyperparameters on the training set
-# fit_rf <- rf_fit(rf_best$mtry, rf_best$nodesize)
-# 
-# # remove the old random forest result for when rerunning code
-# lb <- lb |> filter(competitor != "random forest")
-# 
-# # add results of random forest to leaderboard
-# lb <- bind_rows(lb, score("random forest", predict(fit_rf, tune)))
-# lb
+# choose the one with lowest tuning MSE (if two have the same MSE we dont take ties)
+rf_best <- rf_grid |> slice_min(tune_mse, n = 1, with_ties = FALSE)
+rf_best # output is mtry = 18, nodesize = 35 and tune_mse = 0.753
+rf_best <- tibble(mtry = 18, nodesize = 35)
+ 
+# fit the final random forest with the best hyperparameters on the training set
+fit_rf <- rf_fit(rf_best$mtry, rf_best$nodesize)
+ 
+# remove the old random forest result for when rerunning code
+lb <- lb |> filter(competitor != "random forest")
+ 
+# add results of random forest to leaderboard
+lb <- bind_rows(lb, score("random forest", predict(fit_rf, tune)))
+lb
 ```
 
 ## Results
