@@ -247,7 +247,6 @@ comparison <- data.frame(
 )
 comparison
 
-# CAN REMOVE THIS 
 # visualise comparison
 paths <- bind_rows(lapply(seq_along(gammas), function(i) {
   f <- fits[[i]]
@@ -303,15 +302,6 @@ for (t in 1:steps) {
   beta_path[t, ] <- as.vector(beta_gd)
 }
 
-# plot both curves
-es_path |>
-  pivot_longer(-step, names_to = "error") |>
-  ggplot(aes(step, value, colour = error)) +
-  geom_line() +
-  scale_x_log10() +
-  scale_colour_viridis_d(end = 0.7) +
-  labs(y = "mean squared error")
-# no real difference tbf maybe can remove this plot
 
 best_step <- es_path$step[which.min(es_path$tuning)]
 best_step
