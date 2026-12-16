@@ -3,15 +3,18 @@ title: "ST310 Report"
 format:
   pdf:
     toc: true
-    toc-depth: 2
+    toc-depth: 3
     geometry: margin=2cm
     pdf-engine: xelatex
+execute:
+  warning: false
+  message: false
 ---
 
 {{< pagebreak >}}
 ---
 
-# Part 1: a CTF competition on your data
+# Part 1: CTF competition
 
 ## Introduction
 
@@ -272,7 +275,6 @@ comparison
 ```
 
 ```{r}
-# CAN REMOVE THIS (FLAG)
 # visualise comparison
 paths <- bind_rows(lapply(seq_along(gammas), function(i) {
   f <- fits[[i]]
@@ -559,15 +561,17 @@ lb
 
 ### 6. Boosted trees
 
-Trees can learn interactions between features automatically, unlike linear models and GAM. Boosting is an ensemble method which builds numerous shallow trees, with each new tree fitted to the errors left by the trees before it. We tuned three knobs on the tuning set, which include the number of boosting rounds, the tree depth, and the learning rate. Instead of refitting for every number of rounds, we fitted one model for each depth and rate and scored its first b trees using iteration_range. Our candidate parameters were chosen after testing a wider range of values: depths greater than 6 gave no further improvement, and we extended the number of rounds up to 3,200 so that the iterations did not end while the tuning MSE was still falling. We excluded a learning rate of 0.01 because it was computationally expensive without noticeable gain, and 0.3 because it overfitted too quickly. We checked all the tuning visually by plotting the tuning MSE against the number of boosting rounds for every depth and learning rate, also helping find any candidate values. Aligning with the theory from lectures, deeper trees and higher learning rates reach their minima faster and rise once the model starts to overfit, showing a U-shape. Depth-1 trees, which do not capture interactions, scored worse on the tuning set than deeper trees, supporting the idea that interactions may carry some signal. We feel that the model is well tuned because the ten best combinations span only 0.744 to 0.746, so the result is not sensitive to the exact choice of parameters, and the best depth (4), learning rate (0.03) and number of rounds (800) all lie inside the ranges we tried.
+Boosting is an ensemble method which builds numerous shallow trees, with each new tree fitted to the errors left by the trees before it. We tuned three knobs on the tuning set, which include the number of boosting rounds, the tree depth, and the learning rate. Instead of refitting for every number of rounds, we fitted one model for each depth and rate and scored its first b trees using iteration_range. Our candidate parameters were chosen after testing a wider range of values: depths greater than 6 gave no further improvement, and we extended the number of rounds up to 3,200 so that the iterations did not end while the tuning MSE was still falling. We excluded a learning rate of 0.01 because it was computationally expensive without noticeable gain, and 0.3 because it overfitted too quickly. We checked all the tuning visually by plotting the tuning MSE against the number of boosting rounds for every depth and learning rate, also helping find any candidate values. Aligning with the theory from lectures, deeper trees and higher learning rates reach their minima faster and rise once the model starts to overfit, showing a U-shape. Depth-1 trees, which do not capture interactions, scored worse on the tuning set than deeper trees, supporting the idea that interactions may carry some signal. We feel that the model is well tuned because the ten best combinations span only 0.744 to 0.746, so the result is not sensitive to the exact choice of parameters, and the best depth (4), learning rate (0.03) and number of rounds (800) all lie inside the ranges we tried.
 
 ```{r}
+# Reference: Week 8 Seminar Notebook
+
 # Model fitting functions
 boost_fit <- function(depth, rate) {
-  xgboost(x = X_train, y = train$log_shares, nrounds = 1600,
+  xgboost(x = X_train, y = train$log_shares, nrounds = 800,
           max_depth = depth, learning_rate = rate, nthread = 1)
 }
-iters <- c(50, 100, 200, 400, 800) # Values omitted so the code runs faster
+iters <- c(50, 100, 200, 400, 800) # Values above 800 omitted for efficiency
 
 # 0.01 is wasteful (expensive and no noticeabl gains) and 0.3 overfits too fast
 # These depths were chosen because the MSE stopped improving with anything deeper.
@@ -620,6 +624,8 @@ Unlike multiple linear regression, regression trees can capture nonlinear relati
 The knob is the maximum depth of the regression tree $d$. To control the complexity of the model through $d$, we did not add a complexity threshold for splitting, and fixed cp = 0. Similarly, we fixed the minimum number of observations per leaf minbucket = 10 to avoid predicting based on too small groups of training data. For the tuning, we tested $d \in \{1, 2, 3, 4, 5, 6, 7, 8\}$, by fitting each candidate on the training set, and choosing the one with the smallest MSE on the tuning set.
 
 ```{r}
+# Reference: Week 5 Seminar Notebook
+
 # regression tree function for log_shares that depends on depth of tree:
 tree_fit <- function(d, data) {
   rpart(log_shares ~ ., data, control = rpart.control(
@@ -687,6 +693,7 @@ As mentioned above, a single regression tree can be an unstable estimator, so a 
 The hyperparameters of this model are the number of trees averaged *ntree,* which we have fixed at 300 to balance variance reduction and computational cost, the number of predictors tried at each split *mtry* (knob) and the size below which a node is not split *nodesize* (knob). Our model seeks to reduce variance through *ntree,* reduce correlation between trees through *mtry* without losing too much information, and balance the variance-bias trade-off through *nodesize.* A joint tuning method was used, by creating a grid with all combinations of *mtry* and *nodesize,* to account for possible dependence between the two knobs. We tested 28 hyperparameter combinations on the held-out tuning dataset, starting with a broad grid and progressively refining it around the *(mtry, nodesize)* pair with the lowest MSE. The optimal value of *mtry* (18) was the same across all searches, and the optimal value of *nodesize* decreased to 35, giving a final MSE of 0.753. The last adjustment of *nodesize* only decreased the MSE by 0.001, so the tuning was stopped here. We acknowledge this is a reasonably well tuned forest but it is not a proof of a global optimum.
 
 ```{r}
+# Reference: Week 8 Seminar Notebook
 
 p <- length(feat) # number of predictors
  
@@ -759,8 +766,8 @@ test_predictions <- list(
   "lasso" = as.vector(predict(lasso_fit, X_test, s = lam_best_lasso)),
   "additive splines" = as.vector(predict(fit_spline, newdata = test)),
   "boosting" = as.vector(predict(fit_boost,X_test, iteration_range = c(1, best$iters))),
-  "regression tree" = as.vector(predict(fit_tree, newdata = test))#,
-  # "random forest" = as.vector(predict(fit_rf, newdata = test))
+  "regression tree" = as.vector(predict(fit_tree, newdata = test)),
+  "random forest" = as.vector(predict(fit_rf, newdata = test))
 )
 
 # FINAL LEADERBOARD
@@ -817,6 +824,8 @@ To investigate this, we simulated two scenarios where the deployment populations
 ### Setup and Scenario A: more technology news
 
 ```{r}
+# Reference: Week 10 Seminar Notebook
+
 set.seed(888)
 
 # get the winning model, its predictions (because we want to keep this fixed 
@@ -1041,7 +1050,9 @@ sort(perm_imp, decreasing = TRUE) |> head(10)
 ### Partial dependence and ICE curves
 
 ```{r}
-# Partial dependence curve from week 9 seminar
+# Reference: Week 9 Seminar Notebook
+
+# Partial dependence curve from seminar code
 # For each value in grid, set the chosen column to t for every row of d, 
 # predict and average the predictions
 pdp_curve <- function(fit, d, input, grid) sapply(grid, function(t) {
@@ -1051,7 +1062,7 @@ pdp_curve <- function(fit, d, input, grid) sapply(grid, function(t) {
 
 # Num_videos distribution
 # Very little articles with ≥3 videos, meaning the ICE curves afterwards have 
-# littleto learn from. This makes the predictions less reliable for those 
+# little to learn from. This makes the predictions less reliable for those 
 # values.
 quantile(train$num_videos, c(0.5, 0.9, 0.99))
 
@@ -1105,6 +1116,8 @@ c(pdp_at_0 = pd$num_videos[pd$t == 0], pdp_at_5 = pd$num_videos[pd$t == 5],
 
 # References
 
-DataMentor (n.d.) R ifelse() Function, https://www.datamentor.io/r-programming/ifelse-function
+DataMentor (n.d.) R ifelse() Function, \
+https://www.datamentor.io/r-programming/ifelse-function
 
-Tidyverse (n.d.) Functions that return data frames - map_dfr, https://purrr.tidyverse.org/reference/map_dfr.html
+Tidyverse (n.d.) Functions that return data frames - map_dfr, \
+https://purrr.tidyverse.org/reference/map_dfr.html
