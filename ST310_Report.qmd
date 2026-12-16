@@ -191,7 +191,7 @@ X_tune <- scale(tune[, feat], mu, s)
 
 ### 1. Multiple linear regression with gradient descent
 
-We fitted multiple linear regression to predict log-shares from standardised training predictors with our own implementation of full-batch gradient descent. We calculated the largest curvature, $L = \lambda_{\max}(2X^\top X/n)$, and compared three safe learning rates: $0.5/L$, $1/L$ and $1.5/L$, all below the stability limit $2/L$. Starting from zero coefficients, each rate received 500 updates. We selected $1.5/L \approx 0.12137$ as it achieved the lowest training loss and smallest final gradient norm among those tested, as seen in the following graph.
+We fitted multiple linear regression to predict log-shares from standardised training predictors with our own implementation of full-batch gradient descent. We calculated the largest curvature, $L = \lambda_{\max}(2X^\top X/n)$, and compared three safe learning rates: $0.5/L$, $1/L$ and $1.5/L$, all below the stability limit $2/L$. Starting from zero coefficients, each rate received 500 updates. We selected $1.5/L \approx 0.12137$ as it achieved the lowest training loss and smallest final gradient norm among those tested.
 
 ```{r}
 # Reference: Week 4 Seminar Notebook
@@ -333,16 +333,6 @@ for (t in 1:steps) {
   es_path$tuning[t] <- ls_loss(X_tune_gd, y_tune, beta_gd)
   beta_path[t, ] <- as.vector(beta_gd)
 }
-
-# plot both curves
-es_path |>
-  pivot_longer(-step, names_to = "error") |>
-  ggplot(aes(step, value, colour = error)) +
-  geom_line() +
-  scale_x_log10() +
-  scale_colour_viridis_d(end = 0.7) +
-  labs(y = "mean squared error")
-# no real difference tbf maybe can remove this plot
 
 best_step <- es_path$step[which.min(es_path$tuning)]
 best_step
@@ -1025,94 +1015,6 @@ Those two scenarios were interesting because they illustrated how covariate shif
 ## 2. Interpretation
 
 A publisher might interpret the model’s predictions as guidance on how to change articles to increase sharing, even though predictive associations do not establish causal effects. For example, higher predictions for articles with more images would not justify simply adding images without considering their relevance or contribution to the story. More generally, using predicted shares to guide editorial decisions could unintentionally encourage sensational headlines and provocative content, prioritising audience attention at the expense of journalistic quality and public value. In addition, publishers could mistake high predicted shares for high journalistic value and deprioritise accurate, socially important stories that attract less sharing. Patterns learned from Mashable may also not generalise to publishers with different audiences and aims.
-
-### Permutation importance
-
-```{r}
-# Score of the winning model on the test rows
-base <- mse(y_test, predict(fit_boost, X_test, iteration_range = c(1, best$iters)))
-
-# Permutation importance
-# Shuffle each features column in the test set, predict again, and record how much 
-# the test MSE rises above the baseline
-set.seed(888)
-perm_imp <- sapply(feat, function(j) {
-  d_perm <- X_test
-  d_perm[, j] <- sample(d_perm[, j])
-  mse(y_test, predict(fit_boost, d_perm, 
-                      iteration_range = c(1, best$iters))) - base
-})
-
-# Show top 10 features with largest MSE increase
-sort(perm_imp, decreasing = TRUE) |> head(10)
-```
-
-### Partial dependence and ICE curves
-
-```{r}
-# Reference: Week 9 Seminar Notebook
-
-# Partial dependence curve from seminar code
-# For each value in grid, set the chosen column to t for every row of d, 
-# predict and average the predictions
-pdp_curve <- function(fit, d, input, grid) sapply(grid, function(t) {
-  d[, input] <- t
-  mean(predict(fit, d, iteration_range = c(1, best$iters)))
-})
-
-# Num_videos distribution
-# Very little articles with ≥3 videos, meaning the ICE curves afterwards have 
-# little to learn from. This makes the predictions less reliable for those 
-# values.
-quantile(train$num_videos, c(0.5, 0.9, 0.99))
-
-# Video counts to try (0 to 5)
-grid <- seq(0,5)
-
-# Convert the raw video counts in grid to the standardised scale the model 
-# was trained on
-grid_scaled <- (grid - mu["num_videos"]) / s["num_videos"]
-
-# d_pd from seminar notebook, first 500 test articles
-# Average prediction at each video count in grid
-X_pd <- X_test[1:500, ]
-pd <- tibble(t = grid, num_videos = pdp_curve(fit_boost, X_pd, "num_videos", grid_scaled))
-
-# One ICE curve per article, the first 100 articles
-X_ice <- X_pd[rep(1:100, each = length(grid)), ]
-X_ice[, "num_videos"] <- rep(grid_scaled, 100)
-ice <- tibble(unit = rep(1:100, each = length(grid)), t = rep(grid, 100),
-              pred = predict(fit_boost, X_ice, iteration_range = c(1, best$iters)))
-
-# Each unit's ICE change from 0 to 5 videos
-# Seminar notes use mutate(d_pd, x1 = 1), ice$pred <- predict(fit_all, ice)
-X_lo <- X_pd
-X_lo[, "num_videos"] <- (0 - mu["num_videos"]) / s["num_videos"]
-X_hi <- X_pd
-X_hi[, "num_videos"] <- (5 - mu["num_videos"]) / s["num_videos"]
-changed_ice <- predict(fit_boost, X_hi, iteration_range = c(1, best$iters)) -
-  predict(fit_boost, X_lo, iteration_range = c(1, best$iters))
-
-# PDP curve (average prediction against the number of videos set)
-p_pd <- ggplot(pd, aes(t, num_videos)) + geom_line(linewidth = 1.2) +
-  labs(x = "num_videos set to", y = "PDP", title = "Partial dependence")
-
-# ICE curves (one line per article, with solid PDP curve)
-p_ice <- ggplot(ice, aes(t, pred, group = unit)) + geom_line(alpha = 0.2) +
-  geom_line(data = pd, aes(t, num_videos, group = NULL), 
-            colour = "black", linewidth = 1.4) +
-  labs(x = "num_videos set to", y = "prediction",
-       title = "ICE curves for num_videos (100 of 500), and the PDP")
-p_pd
-p_ice
-```
-
-```{r}
-# Average prediction at 0 and 5 videos (from PDP), and the share of the 500 
-# articles whose prediction is higher at 5 videos than at 0.
-c(pdp_at_0 = pd$num_videos[pd$t == 0], pdp_at_5 = pd$num_videos[pd$t == 5],
-  share_ice_up = mean(changed_ice > 0))
-```
 
 # References
 
